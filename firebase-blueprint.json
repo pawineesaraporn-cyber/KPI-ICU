@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Nurse or Head Nurse profile for the ICU department at Rajthanee Nongkae Hospital.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full display name of the staff member.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "position": {
+          "type": "string",
+          "description": "Job title within the ICU department.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "description": "Hospital department name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "position",
+        "department",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IcuIndicatorEntry": {
+      "title": "IcuIndicatorEntry",
+      "description": "Monthly ICU clinical quality indicator entry categorized by payment scheme, including mandatory root cause detail and corrective action plan when the target is not met.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the nurse who created and owns this entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "year": {
+          "type": "integer",
+          "description": "Common Era (CE) calendar year (2020-2040)."
+        },
+        "month": {
+          "type": "integer",
+          "description": "Calendar month number (1-12)."
+        },
+        "indicatorId": {
+          "type": "string",
+          "description": "Code of the ICU quality indicator (IND_01 through IND_14).",
+          "enum": [
+            "IND_01",
+            "IND_02",
+            "IND_03",
+            "IND_04",
+            "IND_05",
+            "IND_06",
+            "IND_07",
+            "IND_08",
+            "IND_09",
+            "IND_10",
+            "IND_11",
+            "IND_12",
+            "IND_13",
+            "IND_14"
+          ],
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^IND_(0[1-9]|1[0-4])$"
+        },
+        "scheme": {
+          "type": "string",
+          "description": "Patient payment scheme: sso (ประกันสังคม), cash (เงินสด), or ucep (UCEP).",
+          "enum": ["sso", "cash", "ucep"],
+          "minLength": 3,
+          "maxLength": 10,
+          "pattern": "^(sso|cash|ucep)$"
+        },
+        "value": {
+          "type": "number",
+          "description": "Recorded KPI rate or incident count."
+        },
+        "numerator": {
+          "type": "number",
+          "description": "Numerator count used to calculate the indicator rate (0 if direct entry)."
+        },
+        "denominator": {
+          "type": "number",
+          "description": "Denominator count such as patient days or catheter days (0 if direct entry)."
+        },
+        "isMet": {
+          "type": "boolean",
+          "description": "Whether the recorded value meets the target threshold for this indicator."
+        },
+        "incidentDetail": {
+          "type": "string",
+          "description": "Detailed description of the indicator event/root cause. Mandatory (minLength 1) when isMet is false.",
+          "maxLength": 2000
+        },
+        "correctiveAction": {
+          "type": "string",
+          "description": "Corrective and preventive action plan. Mandatory (minLength 1) when isMet is false.",
+          "maxLength": 2000
+        },
+        "recordedBy": {
+          "type": "string",
+          "description": "Display name of the nurse who recorded or last updated the entry.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "year",
+        "month",
+        "indicatorId",
+        "scheme",
+        "value",
+        "numerator",
+        "denominator",
+        "isMet",
+        "incidentDetail",
+        "correctiveAction",
+        "recordedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Stores ICU staff profile metadata, strictly readable and writable only by the profile owner or admin."
+    },
+    "/icuEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/IcuIndicatorEntry" },
+      "description": "Stores monthly ICU clinical quality indicator measurements separated by payment scheme (sso, cash, ucep)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Read-only trusted admin directory for RBAC checks."
+    }
+  }
+}

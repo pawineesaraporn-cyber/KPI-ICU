@@ -1,0 +1,167 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Reusable Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'pawinee.saraporn@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Exact clinical target validation for all 14 ICU indicators
+    function expectedIsMet(indicatorId, val) {
+      return (indicatorId in ['IND_01', 'IND_05', 'IND_14'] && val <= 0.3) ||
+             (indicatorId in ['IND_02', 'IND_03', 'IND_04', 'IND_06', 'IND_08'] && val <= 3) ||
+             (indicatorId in ['IND_07', 'IND_09', 'IND_10', 'IND_13'] && val == 0) ||
+             (indicatorId == 'IND_11' && val <= 0.5) ||
+             (indicatorId == 'IND_12' && val >= 85);
+    }
+
+    // Pillar 2: Validation Blueprint — UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'position', 'department', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'position', 'department', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid == userId &&
+        (data.uid == request.auth.uid || isAdmin()) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 120 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint — IcuIndicatorEntry
+    function isValidIcuEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'year', 'month', 'indicatorId', 'scheme',
+          'value', 'numerator', 'denominator', 'isMet',
+          'incidentDetail', 'correctiveAction', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'year', 'month', 'indicatorId', 'scheme',
+          'value', 'numerator', 'denominator', 'isMet',
+          'incidentDetail', 'correctiveAction', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.year is int && data.year >= 2020 && data.year <= 2040 &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        data.indicatorId is string && data.indicatorId.size() >= 6 && data.indicatorId.size() <= 10 &&
+        data.indicatorId.matches('^IND_(0[1-9]|1[0-4])$') &&
+        data.scheme is string && data.scheme.size() >= 3 && data.scheme.size() <= 10 &&
+        data.scheme.matches('^(sso|cash|ucep)$') &&
+        data.value is number && data.value >= 0 && data.value <= 100000 &&
+        data.numerator is number && data.numerator >= 0 && data.numerator <= 1000000 &&
+        data.denominator is number && data.denominator >= 0 && data.denominator <= 1000000 &&
+        data.isMet is bool &&
+        data.isMet == expectedIsMet(data.indicatorId, data.value) &&
+        data.incidentDetail is string && data.incidentDetail.size() <= 2000 &&
+        data.correctiveAction is string && data.correctiveAction.size() <= 2000 &&
+        (data.isMet == true || (data.incidentDetail.size() >= 1 && data.correctiveAction.size() >= 1)) &&
+        data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 1: /users/{userId}
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'position', 'department', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'position', 'department', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // Collection 2: /icuEntries/{entryId}
+    match /icuEntries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidIcuEntry(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidIcuEntry(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().year == existing().year &&
+        incoming().month == existing().month &&
+        incoming().indicatorId == existing().indicatorId &&
+        incoming().scheme == existing().scheme &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'value', 'numerator', 'denominator', 'isMet',
+              'incidentDetail', 'correctiveAction', 'recordedBy', 'updatedAt'
+            ])
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'value', 'numerator', 'denominator', 'isMet',
+              'incidentDetail', 'correctiveAction', 'recordedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(entryId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Collection 3: /admins/{adminUid}
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}
